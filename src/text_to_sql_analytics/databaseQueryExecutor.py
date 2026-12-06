@@ -9,6 +9,7 @@ import argparse
 from azure.identity import ManagedIdentityCredential
 from utils import setup_logger, load_configurations
 from databaseQueryGenerator import get_initial_sql_messages, generate_sql_from_messages, get_one_shot_example
+from sql_safety import validate_read_only_query
 
 logger = setup_logger("datbaseQueryExecutor","query_executor.logs")
 
@@ -52,134 +53,62 @@ def get_db_connection():
             raise
 
 def fetch_user_workspaces(userid: str) -> list:
-    """Fetches the available workspaces (apps) for the current user."""
-    query = f"""
-        SELECT a.appname 
-        FROM userconfigration uc 
-        JOIN applications a ON uc.appid = a.appid 
-        WHERE uc.userid = '{userid}';
+    """Fetch workspaces for a user using a bound parameter."""
+    query = """
+        SELECT a.appname
+        FROM userconfigration uc
+        JOIN applications a ON uc.appid = a.appid
+        WHERE uc.userid = %s;
     """
     try:
-        # execute_query now just returns the rows directly!
-        rows = execute_query(query)
-        workspaces = [row['appname'] for row in rows]
-        return workspaces
-        
+        rows = execute_query(query, (userid,))
+        return [row["appname"] for row in rows]
     except Exception as e:
-        # If the database throws an error, we catch it here and return an empty list
-        logger.error(f"Failed to fetch workspaces for user {userid}: {e}")
+        logger.error("Failed to fetch workspaces: %s", e)
         return []
 
-def fetch_appids_for_workspaces(workspace_names: list) -> list:
-    """Takes a list of workspace names and returns a list of their corresponding appids."""
-    appids = []
-    
-    # Format the names for a SQL IN clause (e.g., 'Mounikalocal', 'MLocal')
-    formatted_names = ", ".join([f"'{name}'" for name in workspace_names])
-    query = f"SELECT appid FROM applications WHERE appname IN ({formatted_names})"
-    
-    try:
-        # Use your existing, updated execute_query function!
-        rows = execute_query(query)
-        for row in rows:
-            appids.append(str(row['appid']))
-            
-    except Exception as e:
-        logger.error(f"Failed to fetch AppIDs for workspaces {workspace_names}: {e}")
-        
-    return appids
 
-def execute_query(query: str):
-    """Executes the generated SQL query against the database and returns JSON-friendly dicts."""
-    if not re.match(r"^\s*(SELECT|WITH)\b", query, flags=re.IGNORECASE):
-        raise Exception("SECURITY BLOCK: Only SELECT queries are permitted.")
+def fetch_appids_for_workspaces(workspace_names: list) -> list:
+    """Resolve workspace names without interpolating values into SQL."""
+    if not workspace_names:
+        return []
+    placeholders = ", ".join(["%s"] * len(workspace_names))
+    query = f"SELECT appid FROM applications WHERE appname IN ({placeholders})"
+    try:
+        rows = execute_query(query, tuple(workspace_names))
+        return [str(row["appid"]) for row in rows]
+    except Exception as e:
+        logger.error("Failed to fetch AppIDs for selected workspaces: %s", e)
+        return []
+
+
+def execute_query(query: str, params=None):
+    """Execute one validated read-only query and return JSON-friendly records."""
+    validate_read_only_query(query)
     conn = None
     try:
         conn = get_db_connection()
+        conn.set_session(readonly=True)
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        
-        logger.info("Executing generated SQL query...")
-        cur.execute(query)
-        
-        # Note: If your AI ever generates an INSERT/UPDATE, fetchall() will throw an error. 
-        extracted_rows_list = cur.fetchall()
+        logger.info("Executing validated read-only SQL query...")
+        cur.execute(query, params)
+        rows = cur.fetchall()
         cur.close()
-        
-        logger.info(f"Query executed successfully. Retrieved {len(extracted_rows_list)} rows.")
-        clean_rows = [dict(row) for row in extracted_rows_list]
-        
-        # RETURN 1: On success, just return the raw data array!
-        return clean_rows
-    
+        logger.info("Query executed successfully. Retrieved %s rows.", len(rows))
+        return [dict(row) for row in rows]
     except psycopg2.errors.UndefinedColumn as e:
         error_msg = f"Missing Column Error: {str(e).strip()}"
         logger.warning(error_msg)
-        #  RETURN 2: We MUST raise this so the Executor catches it and triggers the AI!
-        raise Exception(error_msg)
-
-    except (Exception, psycopg2.DatabaseError) as error:
-        error_msg = f"Database Error: {str(error).strip()}"
-        logger.exception("Exception occurred during database execution")
-        # RETURN 3: We MUST raise this too!
-        raise Exception(error_msg)
-    
+        raise RuntimeError(error_msg) from e
+    except Exception as error:
+        logger.exception("Database query execution failed")
+        raise RuntimeError(f"Database Error: {str(error).strip()}") from error
     finally:
         if conn is not None:
             conn.close()
 
-# def execute_and_heal(domain: str, current_sql: str, messages: list) -> dict:
-#     """
-#     Takes pre-generated SQL. Tries to run it. 
-#     If it fails, it uses your existing 'generate_sql_from_messages' to heal it.
-#     """
-#     max_attempts = 3
-    
-#     for attempt in range(1, max_attempts + 1):
-#         try:
-#             logger.info(f"[{domain.upper()}] Executing DB Query (Attempt {attempt}/{max_attempts})...")
-            
-#             # 1. TRY TO RUN THE SQL USING YOUR EXISTING FUNCTION
-#             db_results = execute_query(current_sql) 
-            
-#             # SUCCESS!
-#             logger.info(f"[{domain.upper()}] Query Execution Successful!")
-#             return {
-#                 "domain": domain,
-#                 "status": "success",
-#                 "sql": current_sql,
-#                 "data": db_results,
-#                 "attempts": attempt
-#             }
-            
-#         except Exception as e:
-#             error_msg = str(e)
-#             logger.warning(f"[{domain.upper()}] SQL Execution Failed: {error_msg}")
-            
-#             # 2. IF IT FAILS, HEAL IT USING YOUR EXISTING FUNCTION
-#             if attempt < max_attempts:
-#                 logger.info(f"[{domain.upper()}] Calling LLM to heal SQL...")
-                
-#                 # Append the bad SQL and the error to the message history
-#                 messages.append({"role": "assistant", "content": current_sql})
-#                 messages.append({
-#                     "role": "user", 
-#                     "content": f"The query failed with the following database error:\n{error_msg}\n\nPlease fix the query and return ONLY the corrected, executable SQL."
-#                 })
-                
-#                 # 💡 Generate the new SQL using the function you already have!
-#                 current_sql = generate_sql_from_messages(domain, messages)
-                
-#             else:
-#                 logger.error(f"[{domain.upper()}] Max attempts reached. Failed to execute.")
-#                 return {
-#                     "domain": domain,
-#                     "status": "failed",
-#                     "sql": current_sql,
-#                     "error": error_msg,
-#                     "attempts": attempt
-#                 }
 
-def execute_and_heal(domain: str, current_sql: str, messages: list, original_intent: str) -> dict: 
+def execute_and_heal(domain: str, current_sql: str, messages: list, original_intent: str = "") -> dict: 
     """Takes pre-generated SQL. Tries to run it. If it fails, uses one-shot RAG to heal it."""
     max_attempts = 3
     
