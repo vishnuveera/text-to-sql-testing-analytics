@@ -1,8 +1,9 @@
-﻿azure-ai-textanalytics
+azure-ai-textanalytics
 azure-core
 azure-identity
 langchain-chroma
 langchain-core
 langchain-openai
 psycopg2-binary
+sqlparse>=0.5,<0.6
 pytest
