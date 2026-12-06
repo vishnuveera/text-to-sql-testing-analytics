@@ -88,6 +88,7 @@ def execute_query(query: str, params=None):
     conn = None
     try:
         conn = get_db_connection()
+        conn.set_session(readonly=True)
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         logger.info("Executing validated read-only SQL query...")
         cur.execute(query, params)
@@ -159,7 +160,7 @@ def execute_and_heal(domain: str, current_sql: str, messages: list) -> dict:
 #                     "attempts": attempt
 #                 }
 
-def execute_and_heal(domain: str, current_sql: str, messages: list, original_intent: str) -> dict: 
+def execute_and_heal(domain: str, current_sql: str, messages: list, original_intent: str = "") -> dict: 
     """Takes pre-generated SQL. Tries to run it. If it fails, uses one-shot RAG to heal it."""
     max_attempts = 3
     
