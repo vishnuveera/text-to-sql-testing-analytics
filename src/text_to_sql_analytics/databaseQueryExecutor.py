@@ -108,58 +108,6 @@ def execute_query(query: str, params=None):
             conn.close()
 
 
-def execute_and_heal(domain: str, current_sql: str, messages: list) -> dict:
-#     """
-#     Takes pre-generated SQL. Tries to run it. 
-#     If it fails, it uses your existing 'generate_sql_from_messages' to heal it.
-#     """
-#     max_attempts = 3
-    
-#     for attempt in range(1, max_attempts + 1):
-#         try:
-#             logger.info(f"[{domain.upper()}] Executing DB Query (Attempt {attempt}/{max_attempts})...")
-            
-#             # 1. TRY TO RUN THE SQL USING YOUR EXISTING FUNCTION
-#             db_results = execute_query(current_sql) 
-            
-#             # SUCCESS!
-#             logger.info(f"[{domain.upper()}] Query Execution Successful!")
-#             return {
-#                 "domain": domain,
-#                 "status": "success",
-#                 "sql": current_sql,
-#                 "data": db_results,
-#                 "attempts": attempt
-#             }
-            
-#         except Exception as e:
-#             error_msg = str(e)
-#             logger.warning(f"[{domain.upper()}] SQL Execution Failed: {error_msg}")
-            
-#             # 2. IF IT FAILS, HEAL IT USING YOUR EXISTING FUNCTION
-#             if attempt < max_attempts:
-#                 logger.info(f"[{domain.upper()}] Calling LLM to heal SQL...")
-                
-#                 # Append the bad SQL and the error to the message history
-#                 messages.append({"role": "assistant", "content": current_sql})
-#                 messages.append({
-#                     "role": "user", 
-#                     "content": f"The query failed with the following database error:\n{error_msg}\n\nPlease fix the query and return ONLY the corrected, executable SQL."
-#                 })
-                
-#                 # 💡 Generate the new SQL using the function you already have!
-#                 current_sql = generate_sql_from_messages(domain, messages)
-                
-#             else:
-#                 logger.error(f"[{domain.upper()}] Max attempts reached. Failed to execute.")
-#                 return {
-#                     "domain": domain,
-#                     "status": "failed",
-#                     "sql": current_sql,
-#                     "error": error_msg,
-#                     "attempts": attempt
-#                 }
-
 def execute_and_heal(domain: str, current_sql: str, messages: list, original_intent: str = "") -> dict: 
     """Takes pre-generated SQL. Tries to run it. If it fails, uses one-shot RAG to heal it."""
     max_attempts = 3
