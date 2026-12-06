@@ -17,7 +17,7 @@ from sql_safety import (
     ],
 )
 def test_accepts_single_select_statement(query):
-    assert validate_read_only_query(query).upper().startswith(query.strip().splitlines()[-1].lstrip("- ").upper()[:6]) or validate_read_only_query(query)
+    assert validate_read_only_query(query) == query.strip()
 
 
 @pytest.mark.parametrize(
