@@ -1,44 +1,49 @@
-# Architecture
+# Architecture and Security Boundaries
 
-## High-Level Workflow
+## Processing flow
 
 ```mermaid
 flowchart TD
-    A[User Question]
-    B[Intent Validation]
-    C[Testing Domain Selection]
-    D[Intent Refinement]
-    E[SQL Generation]
-    F[Database Execution]
-    G{Execution Successful?}
-    H[Retry / SQL Correction]
-    I[Result Analysis]
-    J[Final Answer]
-
-    A --> B --> C --> D --> E --> F --> G
-    G -- No --> H --> E
-    G -- Yes --> I --> J
+    A[User analytics question] --> B[Intent and domain validation]
+    B --> C[Workspace selection]
+    C --> D[Schema retrieval]
+    D --> E[LLM SQL generation]
+    E --> F{One SELECT statement?}
+    F -- No --> X[Reject query]
+    F -- Yes --> G[PostgreSQL read-only transaction]
+    G --> H{Execution successful?}
+    H -- No --> I[Bounded SQL correction]
+    I --> E
+    H -- Yes --> J[Result analysis]
+    J --> K[User-facing response]
 ```
 
 ## Components
 
-### Orchestrator
-Coordinates the application's workflow and domain-level processing.
+- `intentClassifcationAndFilter.py`, `intentRefinement.py`: identify supported testing domains and refine the request.
+- `databaseQueryGenerator.py`: retrieve schema context and generate domain-specific SQL.
+- `sql_safety.py`: validate single-statement SELECT SQL and construct parameterized workspace lookup statements.
+- `databaseQueryExecutor.py`: connect to PostgreSQL, enforce read-only execution, bound query duration/result size, and run a limited repair loop.
+- `processUserQuery.py`: analyze retrieved data for the final response.
+- `orchestrator.py`: coordinate the interactive workflow.
 
-### Intent Validation and Refinement
-Checks whether a question is supported and converts it into a more focused intent.
+## Security model
 
-### SQL Generation
-Uses LLM prompts and schema context to generate SQL for the requested analytics task.
+The SQL safety boundary is layered:
 
-### Database Executor
-Executes generated queries and provides a retry/self-healing path for failures.
+1. User-controlled workspace/user values are bound as SQL parameters rather than interpolated into query strings.
+2. Generated statements must parse as exactly one SELECT statement. DML and DDL are rejected before connecting.
+3. PostgreSQL is configured for a read-only transaction, which also protects against data-modifying statements hidden in a CTE or other syntactic edge case.
+4. Statement and lock timeouts constrain long-running queries.
+5. Returned records are capped at 5,000 rows.
+6. The SQL correction loop is limited to three attempts. An explicitly rejected unsafe statement is not sent through the repair loop.
 
-### Result Analysis
-Interprets retrieved data to prepare a response relevant to the original question.
+Use a database role with SELECT-only grants and only the minimum schema access needed. Application-level checks cannot compensate for an over-privileged database identity or unsafe database functions.
 
-## Limitations
+## Configuration and secrets
 
-This diagram represents the intended high-level processing flow. Actual
-runtime behavior and security controls should be validated against the
-published implementation.
+Configuration values are loaded from local `.cfg` files or the deployment environment. Only example templates belong in Git. Store actual API keys, database passwords, and managed-identity settings in an approved secret store. If a real credential was ever committed, rotate it; deleting it from a later commit does not remove it from Git history.
+
+## Test and deployment boundaries
+
+Offline tests validate query parsing and parameter construction. CI compilation and unit tests do not exercise Azure authentication, live embeddings, Chroma persistence, PostgreSQL permissions, or the complete interactive workflow. Those integrations require a separately configured test environment and should be validated before deployment.
